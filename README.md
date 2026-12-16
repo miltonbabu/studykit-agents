@@ -4,7 +4,7 @@
 
 ### Turn your notes into a focused study kit.
 
-**A minimal four-role LLM study workspace that plans, explains with citations, quizzes, reviews, and remembers mistakes.**
+**A minimal multi-agent LLM study workspace: four specialist agents plan, explain with citations, quiz, review, and remember mistakes.**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
@@ -21,11 +21,11 @@
 
 ## Overview
 
-**StudyKit Agents** turns study material into an active-learning kit. Choose the bundled **Database Indexing: B+ Trees and Query Performance** guide, upload your own notes, or enter a topic without a document. Four specialist roles then work through one visible study session to produce a plan, cited notes, practice questions, flashcards, grading feedback, and a review report.
+**StudyKit Agents** is a minimal multi-agent study assistant that turns study material into an active-learning kit. Choose the bundled **Database Indexing: B+ Trees and Query Performance** guide, upload your own notes, or enter a topic without a document. Four specialist agents then work through one visible study session to produce a plan, cited notes, practice questions, flashcards, grading feedback, and a review report.
 
 The project is deliberately small: a **Streamlit** interface, **plain Python orchestration**, **TF-IDF retrieval**, **DeepSeek** chat completions, and optional local JSON history. No vector database, embedding service, or agent framework is required.
 
-| Study modes | Specialist roles | Practice per run | Visible safeguards |
+| Study modes | Specialist agents | Practice per run | Visible safeguards |
 | --- | ---: | --- | --- |
 | Sample · Upload · Topic only | 4 | 5 MCQs + 2 short answers + 8 flashcards | Source IDs · call budget · one revision round |
 
@@ -86,7 +86,7 @@ flowchart LR
     style CORE fill:#f0fdfa,stroke:#99f6e4,color:#134e4a
 ```
 
-These are **four roles inside one workflow**, not four autonomous services. Each role has its own prompt, inputs, structured output, and validation. Ordinary Python code coordinates them and owns the hard limits: output counts, schemas, the ten-attempt LLM cap, and the single replacement round.
+These are **four specialist agents inside one multi-agent workflow**, not four autonomous services. Each role has its own prompt, inputs, structured output, and validation. Ordinary Python code coordinates them and owns the hard limits: output counts, schemas, the ten-attempt LLM cap, and the single replacement round.
 
 | Agent | Responsibility | Guardrail |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ These are **four roles inside one workflow**, not four autonomous services. Each
 | Layer | Choice | Role in StudyKit Agents |
 | --- | --- | --- |
 | Interface | **Streamlit + custom CSS** | Single-page study workspace, uploads, progress display, quiz grading, exports, and local history. |
-| Orchestration | **Python state machine** | Explicit role order, shared `StudySession`, validation, budgets, and bounded revision. |
+| Orchestration | **Python multi-agent state machine** | Explicit role order, shared `StudySession`, validation, budgets, and bounded revision. |
 | Retrieval | **scikit-learn TF-IDF** | Selects up to three relevant chunks for each plan step. |
 | Documents | **pypdf + UTF-8 readers** | Extracts text from PDF, Markdown, and TXT; enforces the 2 MB upload limit. |
 | Model provider | **DeepSeek API** | OpenAI-compatible JSON responses through one small wrapper; a deterministic fake mode powers key-free tests. |
@@ -184,7 +184,7 @@ This is one run per topic on five short passages: a descriptive case study, not 
 
 ## What I learned
 
-- **More agents do not automatically mean better output.** The four-role workflow was easier to inspect and gave richer explanations, but the single-call baseline was faster, cheaper, and slightly better on this narrowly scored quiz task. Measuring against a simpler baseline changed the conclusion.
+- **More agents do not automatically mean better output.** The multi-agent workflow was easier to inspect and gave richer explanations, but the single-call baseline was faster, cheaper, and slightly better on this narrowly scored quiz task. Measuring against a simpler baseline changed the conclusion.
 - **LLM reviewers are not reliable duplicate detectors.** The Reviewer caught schema and correctness issues yet passed four questions that repeated facts already tested elsewhere. Keyword or embedding overlap checks are concrete next steps; another agent alone is unlikely to solve semantic redundancy.
 - **Orchestration belongs in ordinary code.** Deterministic Python enforces item counts, response schemas, citation validity, the call budget, retry limits, and the single revision round. A graph framework would be reasonable if the workflow later needs durable branching, parallelism, or human approval checkpoints; this version did not need that complexity.
 - **Grounding needs an honest escape hatch.** Lexical TF-IDF can return weak candidates when the source does not cover a planned step. The workflow should allow the Researcher to report missing evidence instead of forcing a citation. Citation validation also had to accept any excerpt genuinely supplied in that request while still rejecting fabricated chunk IDs.
@@ -276,7 +276,7 @@ studykit-agents/
 
 <div align="center">
 
-**Built as a small, evaluated AI-engineering project: visible roles, explicit bounds, honest results, and a UI that makes the process easy to inspect.**
+**Built as a small, evaluated multi-agent AI-engineering project: visible agents, explicit bounds, honest results, and a UI that makes the process easy to inspect.**
 
 </div>
 

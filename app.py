@@ -1,4 +1,4 @@
-"""Streamlit UI for StudyKit Agents."""
+"""Streamlit UI for StudyKit Agents, a minimal multi-agent study assistant."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def _render_hero(*, compact: bool = False) -> None:
             <section class="hero-card compact">
               <div class="hero-kicker">Agent workspace</div>
               <h1>Your study session</h1>
-              <p>Four specialist roles collaborate through one shared session while you follow the work.</p>
+              <p>Four specialist agents collaborate in this multi-agent workflow while you follow the work.</p>
             </section>
             """,
             unsafe_allow_html=True,
@@ -125,7 +125,7 @@ def _render_hero(*, compact: bool = False) -> None:
     st.markdown(
         """
         <section class="hero-card">
-          <div class="hero-kicker">Four roles · one study session</div>
+          <div class="hero-kicker">Multi-agent · one study session</div>
           <h1>Turn your notes into a focused study kit.</h1>
           <p>Plan what matters, get source-backed explanations, practice with a quiz, and review mistakes—with every agent step visible.</p>
           <div class="hero-chips">
@@ -609,7 +609,7 @@ def _sidebar(demo_mode: bool = False) -> None:
               <span class="brand-mark">SK</span>
               <span>StudyKit Agents</span>
             </div>
-            <p class="sidebar-copy">Choose your notes and session settings, then let four specialist agents build a study kit.</p>
+            <p class="sidebar-copy">Choose your notes and settings, then let four specialist agents collaborate in a multi-agent workflow to build your study kit.</p>
             """,
             unsafe_allow_html=True,
         )

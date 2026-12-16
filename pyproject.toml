@@ -1,7 +1,7 @@
 [project]
 name = "studykit-agents"
 version = "0.1.0"
-description = "StudyKit Agents: a compact four-role LLM study assistant."
+description = "StudyKit Agents: a minimal multi-agent LLM study assistant with four specialist roles."
 requires-python = ">=3.11"
 dependencies = []
 
