@@ -23,6 +23,7 @@ from src.memory import (
     upsert_session,
     weak_area_summary,
 )
+from src.semantic_guard import DisabledDuplicateGuard, SemanticGuardError
 from src.state import StudySession
 from src.tools import DocumentChunk, DocumentError, grade_answers, load_document
 from src.workflow import run_study_session
@@ -342,13 +343,14 @@ def _execute_pending_run(
             document_chunks=chunks,
             weak_areas=recent_weak_areas,
             on_step=on_step,
+            duplicate_guard=DisabledDuplicateGuard() if settings.fake_mode else None,
         )
         if session.status == "completed":
             try:
                 _remember_session(session, settings)
             except HistoryError as exc:
                 error_message = str(exc)
-    except (DocumentError, ConfigError, LLMError, ValueError) as exc:
+    except (DocumentError, ConfigError, LLMError, SemanticGuardError, ValueError) as exc:
         error_message = str(exc)
         if session is not None and client is not None:
             session.llm_calls = client.call_count
@@ -498,14 +500,36 @@ def _render_review(session: StudySession) -> None:
                 st.markdown(
                     f"- **{result['item_id']} · {result['status'].upper()}** — {result['reason']}"
                 )
+    guard = review.get("semantic_guard", {})
+    if guard.get("status") == "completed":
+        st.markdown("**Local semantic guard**")
+        st.caption(
+            f"Ran {guard['model']} on this machine before accepting items. "
+            f"Strong embedding threshold: {guard['similarity_threshold']:.2f}; "
+            f"hybrid lexical threshold: {guard['hybrid_threshold']:.2f}."
+        )
+        for guard_round in guard.get("rounds", []):
+            flagged = guard_round.get("flagged", [])
+            if flagged:
+                details = "; ".join(
+                    f"{finding['item_id']} ≈ {finding['duplicate_of']} "
+                    f"({finding['similarity']:.2f})"
+                    for finding in flagged
+                )
+                st.warning(f"Guard round {guard_round['round']}: {details}")
+            else:
+                st.caption(f"Guard round {guard_round['round']}: no likely duplicates found.")
     remaining = review.get("remaining_issues", [])
     if remaining:
         st.warning("Unresolved after the one allowed revision: " + "; ".join(
             f"{item['item_id']}: {item['reason']}" for item in remaining
         ))
     else:
-        st.success("No unresolved Reviewer issues remain after the allowed review loop.")
-    st.caption("The Reviewer is also an LLM and can miss errors. Check important facts against the source.")
+        st.success("No unresolved review or semantic-guard issues remain after the allowed review loop.")
+    st.caption(
+        "The Reviewer is an LLM and the local duplicate check is a similarity heuristic. "
+        "Both can make mistakes, so check important facts against the source."
+    )
 
 
 def _render_downloads(session: StudySession) -> None:

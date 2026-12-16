@@ -14,6 +14,7 @@ from src.agents import (
     revise_quiz,
 )
 from src.llm import LLMClient, LLMError
+from src.semantic_guard import DuplicateGuard, get_local_duplicate_guard
 from src.state import StudySession
 from src.tools import DocumentChunk
 
@@ -141,6 +142,100 @@ def _replace_failed_items(
     return updated_quiz, updated_cards, changed_questions, changed_cards
 
 
+def _merge_guard_findings(
+    results: list[dict[str, Any]],
+    guard_report: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Turn local duplicate findings into review failures without hiding LLM reasons."""
+
+    findings = {finding["item_id"]: finding for finding in guard_report.get("flagged", [])}
+    merged: list[dict[str, Any]] = []
+    for result in results:
+        finding = findings.get(result["item_id"])
+        if finding is None:
+            merged.append(result)
+            continue
+        if result["status"] == "fail":
+            reason = f"{result['reason']} Local guard: {finding['reason']}"
+        else:
+            reason = finding["reason"]
+        merged.append({"item_id": result["item_id"], "status": "fail", "reason": reason})
+    return merged
+
+
+def _focus_guard_findings(
+    report: dict[str, Any], focus_ids: set[str]
+) -> dict[str, Any]:
+    """Attribute final-round findings to revised items, including later matches."""
+
+    focused: list[dict[str, Any]] = []
+    for finding in report.get("flagged", []):
+        flagged_id = finding["item_id"]
+        earlier_id = finding["duplicate_of"]
+        if flagged_id in focus_ids:
+            focused.append(finding)
+        elif earlier_id in focus_ids:
+            # The guard always reports the later item. A replacement may appear
+            # before a retained item, in which case the replacement still owns
+            # the unresolved issue and must receive the feedback.
+            other_id = flagged_id
+            focused.append(
+                {
+                    **finding,
+                    "item_id": earlier_id,
+                    "item_type": finding["duplicate_of_type"],
+                    "duplicate_of": other_id,
+                    "duplicate_of_type": finding["item_type"],
+                    "reason": (
+                        f"Likely semantic duplicate of {other_id} "
+                        f"(embedding similarity {finding['similarity']:.2f}; "
+                        f"lexical containment {finding['lexical_containment']:.2f})."
+                    ),
+                }
+            )
+    return {**report, "flagged": focused}
+
+
+def _run_duplicate_guard(
+    session: StudySession,
+    guard: DuplicateGuard,
+    *,
+    round_number: int,
+    on_step: ProgressCallback | None,
+    focus_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    report = guard.check(quiz=session.quiz, flashcards=session.flashcards)
+    if focus_ids is not None:
+        report = _focus_guard_findings(report, focus_ids)
+    report = {**report, "round": round_number}
+    if report.get("status") == "disabled":
+        return report
+    flagged = report.get("flagged", [])
+    if flagged:
+        pairs = ", ".join(
+            f"{finding['item_id']} ≈ {finding['duplicate_of']}" for finding in flagged
+        )
+        summary = (
+            f"Round {round_number}: flagged {len(flagged)} likely duplicate item(s) "
+            f"with local {report['model']}: {pairs}."
+        )
+        action = "flagged likely semantic duplicates"
+    else:
+        summary = (
+            f"Round {round_number}: checked {report['checked_count']} item(s) "
+            f"with local {report['model']}; no likely duplicates found."
+        )
+        action = "checked semantic redundancy"
+    session.add_agent_log(
+        "Semantic guard",
+        action,
+        summary,
+        llm_calls=session.llm_calls,
+    )
+    _notify(on_step, session)
+    return report
+
+
 def run_plan_and_research(
     session: StudySession,
     client: LLMClient,
@@ -168,11 +263,13 @@ def run_study_session(
     document_chunks: list[DocumentChunk] | None = None,
     weak_areas: str = "",
     on_step: ProgressCallback | None = None,
+    duplicate_guard: DuplicateGuard | None = None,
 ) -> StudySession:
-    """Run all four roles, with at most one replacement and re-review round."""
+    """Run the four roles with local duplicate checks and at most one revision round."""
 
     session.status = "running"
     try:
+        guard = duplicate_guard if duplicate_guard is not None else get_local_duplicate_guard()
         _run_planning(session, client, document_chunks=document_chunks, weak_areas=weak_areas, on_step=on_step)
 
         session.quiz, session.flashcards = make_quiz(
@@ -189,6 +286,14 @@ def run_study_session(
         )
         _notify(on_step, session)
 
+        first_guard = _run_duplicate_guard(
+            session,
+            guard,
+            round_number=1,
+            on_step=on_step,
+        )
+        guard_rounds = [first_guard]
+
         first_results = review_items(
             client,
             topic=session.topic,
@@ -196,6 +301,7 @@ def run_study_session(
             quiz=session.quiz,
             flashcards=session.flashcards,
         )
+        first_results = _merge_guard_findings(first_results, first_guard)
         rounds = [_round_report(1, first_results, session.quiz, session.flashcards)]
         first_failures = [result for result in first_results if result["status"] == "fail"]
         session.add_agent_log(
@@ -232,10 +338,22 @@ def run_study_session(
             session.add_agent_log(
                 "Quiz",
                 "replaced failed items once",
-                f"Replaced {changed_count} item(s) using Reviewer feedback; no further revision is allowed.",
+                f"Replaced {changed_count} item(s) using review and duplicate feedback; no further revision is allowed.",
                 llm_calls=client.call_count,
             )
             _notify(on_step, session)
+
+            changed_ids = {
+                item["id"] for item in [*changed_questions, *changed_cards]
+            }
+            second_guard = _run_duplicate_guard(
+                session,
+                guard,
+                round_number=2,
+                on_step=on_step,
+                focus_ids=changed_ids,
+            )
+            guard_rounds.append(second_guard)
 
             second_results = review_items(
                 client,
@@ -244,9 +362,8 @@ def run_study_session(
                 quiz=changed_questions,
                 flashcards=changed_cards,
             )
-            rounds.append(
-                _round_report(2, second_results, changed_questions, changed_cards)
-            )
+            second_results = _merge_guard_findings(second_results, second_guard)
+            rounds.append(_round_report(2, second_results, changed_questions, changed_cards))
             second_failures = [result for result in second_results if result["status"] == "fail"]
             session.add_agent_log(
                 "Reviewer",
@@ -262,7 +379,25 @@ def run_study_session(
                     {"item_id": item_id, "item_type": item_type, "reason": result["reason"]}
                 )
 
-        session.review = {"rounds": rounds, "remaining_issues": remaining_issues}
+        remaining_ids = {issue["item_id"] for issue in remaining_issues}
+        final_guard = guard_rounds[-1] if len(guard_rounds) > 1 else {}
+        remaining_guard = [
+            finding
+            for finding in final_guard.get("flagged", [])
+            if finding["item_id"] in remaining_ids
+        ]
+        session.review = {
+            "rounds": rounds,
+            "remaining_issues": remaining_issues,
+            "semantic_guard": {
+                "model": first_guard.get("model"),
+                "similarity_threshold": first_guard.get("similarity_threshold"),
+                "hybrid_threshold": first_guard.get("hybrid_threshold"),
+                "status": first_guard.get("status"),
+                "rounds": guard_rounds,
+                "remaining": remaining_guard,
+            },
+        }
         session.status = "completed"
     except LLMError as exc:
         _log_failure(session, client, exc, on_step)

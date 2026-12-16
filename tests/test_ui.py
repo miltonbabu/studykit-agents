@@ -7,6 +7,7 @@ from pathlib import Path
 
 import app
 from src.config import Settings
+from src.semantic_guard import DisabledDuplicateGuard
 from src.state import StudySession
 from src.tools import grade_answers, load_document
 from src.workflow import run_study_session
@@ -32,6 +33,7 @@ def test_fake_scenario_runs_live_updates_grades_and_builds_downloads() -> None:
         client,
         document_chunks=chunks,
         on_step=lambda current: updates.append(len(current.agent_log)),
+        duplicate_guard=DisabledDuplicateGuard(),
     )
 
     assert session.status == "completed"
