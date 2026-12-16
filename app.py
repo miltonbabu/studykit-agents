@@ -7,6 +7,7 @@ import html
 import io
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from src.memory import (
     upsert_session,
     weak_area_summary,
 )
+from src.rate_limit import RateLimitDecision, SlidingWindowRateLimiter
 from src.semantic_guard import DisabledDuplicateGuard, SemanticGuardError
 from src.state import StudySession
 from src.tools import DocumentChunk, DocumentError, grade_answers, load_document
@@ -40,6 +42,9 @@ SETTING_KEYS = (
     "LLM_TEMPERATURE",
     "LLM_FAKE_MODE",
     "DEMO_MODE",
+    "RATE_LIMIT_USER_ACTIONS",
+    "RATE_LIMIT_IP_ACTIONS",
+    "RATE_LIMIT_WINDOW_SECONDS",
 )
 SAMPLE_TOPIC = "Database indexing: B+ trees and query performance"
 MODE_SAMPLE = "Bundled sample — Database indexing"
@@ -190,6 +195,88 @@ def make_client(settings: Settings, chunks: list[DocumentChunk] | None) -> LLMCl
     return build_llm_client(settings)
 
 
+@st.cache_resource(show_spinner=False, max_entries=8)
+def _cached_rate_limiter(
+    user_limit: int, ip_limit: int, window_seconds: int
+) -> SlidingWindowRateLimiter:
+    """Share limiter state across reruns and browser sessions in this process."""
+
+    return SlidingWindowRateLimiter(
+        user_limit=user_limit,
+        ip_limit=ip_limit,
+        window_seconds=window_seconds,
+    )
+
+
+def get_rate_limiter(settings: Settings) -> SlidingWindowRateLimiter:
+    return _cached_rate_limiter(
+        settings.rate_limit_user_actions,
+        settings.rate_limit_ip_actions,
+        settings.rate_limit_window_seconds,
+    )
+
+
+def _rate_limit_visitor_id() -> str:
+    """Give this anonymous browser session a random, non-personal bucket key."""
+
+    visitor_id = st.session_state.get("rate_limit_visitor_id")
+    if not isinstance(visitor_id, str) or not visitor_id:
+        visitor_id = uuid.uuid4().hex
+        st.session_state.rate_limit_visitor_id = visitor_id
+    return visitor_id
+
+
+def _rate_limit_ip() -> str:
+    """Read the client address supplied by Streamlit's request context."""
+
+    try:
+        value = st.context.ip_address
+    except Exception:
+        return "unknown"
+    if value is None or not str(value).strip():
+        return "unknown"
+    return str(value).strip()
+
+
+def _rate_limit_check(settings: Settings) -> RateLimitDecision:
+    return get_rate_limiter(settings).check(
+        user_id=_rate_limit_visitor_id(),
+        ip_address=_rate_limit_ip(),
+    )
+
+
+def _consume_rate_limit(settings: Settings) -> RateLimitDecision:
+    return get_rate_limiter(settings).consume(
+        user_id=_rate_limit_visitor_id(),
+        ip_address=_rate_limit_ip(),
+    )
+
+
+def _format_duration(seconds: int) -> str:
+    minutes, remainder = divmod(max(1, int(seconds)), 60)
+    parts: list[str] = []
+    if minutes:
+        parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
+    if remainder:
+        parts.append(f"{remainder} second{'s' if remainder != 1 else ''}")
+    return " ".join(parts)
+
+
+def _rate_limit_message(decision: RateLimitDecision) -> str:
+    if decision.limited_by == "ip":
+        scope = "this IP address"
+        limit = decision.ip_limit
+    else:
+        scope = "this browser session"
+        limit = decision.user_limit
+    window = _format_duration(decision.window_seconds)
+    retry = _format_duration(decision.retry_after_seconds)
+    return (
+        f"Rate limit reached for {scope}: at most {limit} agent or grading "
+        f"action{'s' if limit != 1 else ''} per {window}. Try again in {retry}."
+    )
+
+
 def _history_for_settings(settings: Settings) -> list[dict[str, Any]]:
     if settings.demo_mode:
         return list(st.session_state.get("demo_history", []))
@@ -312,14 +399,20 @@ def _execute_pending_run(
                 raise ValueError(
                     f"Demo limit reached: this browser session allows {MAX_DEMO_RUNS} agent runs."
                 )
+        if pending["mode"] not in (MODE_SAMPLE, MODE_UPLOAD, MODE_TOPIC):
+            raise ValueError("Unknown study material mode.")
+
+        # Reserve capacity before document parsing, embeddings, or LLM calls.
+        rate_decision = _consume_rate_limit(settings)
+        if not rate_decision.allowed:
+            raise ValueError(_rate_limit_message(rate_decision))
+        if settings.demo_mode:
             st.session_state.demo_runs_used = used_runs + 1
 
         if pending["mode"] == MODE_SAMPLE:
             chunks = load_document(SAMPLE_PATH.name, SAMPLE_PATH.read_bytes())
         elif pending["mode"] == MODE_UPLOAD:
             chunks = load_document(pending["filename"], pending["content"])
-        elif pending["mode"] != MODE_TOPIC:
-            raise ValueError("Unknown study material mode.")
 
         client = make_client(settings, chunks)
         session = StudySession(
@@ -454,6 +547,15 @@ def _render_quiz(session: StudySession, client: LLMClient | None) -> None:
             st.error("The model client is unavailable. Run the study session again.")
             return
         try:
+            settings = settings_from_sources()
+        except ConfigError as exc:
+            st.error(f"Grading is unavailable: {exc}")
+            return
+        rate_decision = _consume_rate_limit(settings)
+        if not rate_decision.allowed:
+            st.error(_rate_limit_message(rate_decision))
+            return
+        try:
             session.grades = grade_answers(client, quiz=session.quiz, answers=answers)
             session.add_agent_log(
                 "Grader",
@@ -462,8 +564,8 @@ def _render_quiz(session: StudySession, client: LLMClient | None) -> None:
                 llm_calls=client.call_count,
             )
             try:
-                _remember_session(session, settings_from_sources())
-            except (ConfigError, HistoryError) as exc:
+                _remember_session(session, settings)
+            except HistoryError as exc:
                 st.session_state.ui_error = f"Answers were graded, but history was not updated: {exc}"
             st.rerun()
         except LLMError as exc:
@@ -625,7 +727,7 @@ def _render_past_sessions(demo_mode: bool) -> None:
         st.caption("Saved locally on this computer. The latest 10 sessions are kept.")
 
 
-def _sidebar(demo_mode: bool = False) -> None:
+def _sidebar(demo_mode: bool = False, settings: Settings | None = None) -> None:
     with st.sidebar:
         st.markdown(
             """
@@ -642,7 +744,7 @@ def _sidebar(demo_mode: bool = False) -> None:
             used_runs = st.session_state.get("demo_runs_used", 0)
             if not isinstance(used_runs, int) or used_runs < 0:
                 used_runs = 0
-            limit_reached = used_runs >= MAX_DEMO_RUNS
+            demo_limit_reached = used_runs >= MAX_DEMO_RUNS
             st.success("Public demo: bundled Database indexing guide.")
             st.caption(f"Demo runs used: {used_runs} / {MAX_DEMO_RUNS}")
         else:
@@ -651,7 +753,11 @@ def _sidebar(demo_mode: bool = False) -> None:
                 [MODE_SAMPLE, MODE_UPLOAD, MODE_TOPIC],
                 key="material_mode",
             )
-            limit_reached = False
+            demo_limit_reached = False
+
+        rate_decision = _rate_limit_check(settings) if settings is not None else None
+        rate_limit_reached = rate_decision is not None and not rate_decision.allowed
+        limit_reached = demo_limit_reached or rate_limit_reached
 
         with st.form("study_setup"):
             if mode == MODE_SAMPLE:
@@ -725,17 +831,22 @@ def _sidebar(demo_mode: bool = False) -> None:
                 disabled=limit_reached,
             )
 
-        if demo_mode and limit_reached:
+        if demo_mode and demo_limit_reached:
             st.warning(
                 f"Demo limit reached: this browser session allows {MAX_DEMO_RUNS} agent runs. "
                 "Use a new browser session to try again."
             )
+        if rate_limit_reached and rate_decision is not None:
+            st.warning(_rate_limit_message(rate_decision))
 
         if submitted:
-            if limit_reached:
+            if demo_limit_reached:
                 st.warning(
                     f"Demo limit reached: this browser session allows {MAX_DEMO_RUNS} agent runs."
                 )
+                return
+            if rate_limit_reached and rate_decision is not None:
+                st.warning(_rate_limit_message(rate_decision))
                 return
             if mode == MODE_UPLOAD and uploaded is None:
                 st.error("Choose a PDF, Markdown, or text file.")
@@ -759,6 +870,14 @@ def _sidebar(demo_mode: bool = False) -> None:
             }
             st.rerun()
 
+        if rate_decision is not None:
+            window = _format_duration(rate_decision.window_seconds)
+            st.caption(
+                "Usage guard · "
+                f"{rate_decision.user_remaining}/{rate_decision.user_limit} browser actions left · "
+                f"{rate_decision.ip_remaining}/{rate_decision.ip_limit} IP actions left · "
+                f"sliding {window} window"
+            )
         _render_past_sessions(demo_mode)
         st.divider()
         st.markdown(
@@ -779,11 +898,13 @@ def main() -> None:
         initial_sidebar_state="expanded",
     )
     st.markdown(APP_CSS, unsafe_allow_html=True)
+    app_settings: Settings | None = None
     try:
-        demo_mode = settings_from_sources().demo_mode
+        app_settings = settings_from_sources()
     except ConfigError:
-        demo_mode = False
-    _sidebar(demo_mode)
+        pass
+    demo_mode = app_settings.demo_mode if app_settings is not None else False
+    _sidebar(demo_mode, app_settings)
 
     pending = st.session_state.get("pending_run")
     if pending:

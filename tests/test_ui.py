@@ -211,3 +211,82 @@ def test_upload_mode_is_prominent_and_available_in_normal_mode(monkeypatch, tmp_
     uploader = at.get("file_uploader")[0]
     assert uploader.label == "Upload PDF, Markdown, or text notes"
     assert "PDF, Markdown, and TXT" in " ".join(item.value for item in at.markdown)
+
+
+def test_rate_limit_blocks_a_run_even_when_pending_state_bypasses_the_button(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("LLM_FAKE_MODE", "true")
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("RATE_LIMIT_USER_ACTIONS", "1")
+    monkeypatch.setenv("RATE_LIMIT_IP_ACTIONS", "10")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "600")
+    memory_path = tmp_path / "memory.json"
+    monkeypatch.setenv("STUDY_MEMORY_PATH", str(memory_path))
+    from streamlit.testing.v1 import AppTest
+
+    app._cached_rate_limiter.clear()
+    try:
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+        assert not at.exception
+        assert any("Usage guard" in item.value for item in at.caption)
+
+        run_button = next(button for button in at.button if button.label == "Run agents")
+        run_button.click().run(timeout=30)
+        assert not at.exception
+        assert len(app.load_sessions(memory_path)) == 1
+        assert any("Rate limit reached for this browser session" in item.value for item in at.warning)
+
+        run_button = next(button for button in at.button if button.label == "Run agents")
+        assert run_button.disabled is True
+
+        # Defense in depth: a manually queued run must also be rejected server-side.
+        at.session_state["pending_run"] = {
+            "mode": app.MODE_SAMPLE,
+            "topic": app.SAMPLE_TOPIC,
+            "level": "beginner",
+            "minutes": 60,
+            "filename": None,
+            "content": None,
+        }
+        at.run(timeout=30)
+        assert not at.exception
+        assert any("Rate limit reached for this browser session" in item.value for item in at.error)
+        assert len(app.load_sessions(memory_path)) == 1
+    finally:
+        app._cached_rate_limiter.clear()
+
+
+def test_grading_shares_the_rate_limit_and_does_not_call_the_llm_when_blocked(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("LLM_FAKE_MODE", "true")
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("RATE_LIMIT_USER_ACTIONS", "1")
+    monkeypatch.setenv("RATE_LIMIT_IP_ACTIONS", "10")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "600")
+    memory_path = tmp_path / "memory.json"
+    monkeypatch.setenv("STUDY_MEMORY_PATH", str(memory_path))
+    from streamlit.testing.v1 import AppTest
+
+    app._cached_rate_limiter.clear()
+    try:
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+        run_button = next(button for button in at.button if button.label == "Run agents")
+        run_button.click().run(timeout=30)
+        assert not at.exception
+        session_before = at.session_state["study_session"]
+        calls_after_run = at.session_state["llm_client"].call_count
+
+        for radio, answer_index in zip(
+            [item for item in at.radio if item.label.startswith("Q")], [0, 1, 2, 0, 2]
+        ):
+            radio.set_value(radio.options[answer_index])
+        at.text_area[0].set_value("An answer that should not be graded while rate limited.")
+        at.text_area[1].set_value("Another answer that should not be sent while rate limited.")
+        grade_button = next(button for button in at.button if button.label == "Grade my answers")
+        grade_button.click().run(timeout=30)
+
+        assert not at.exception
+        assert any("Rate limit reached for this browser session" in item.value for item in at.error)
+        assert at.session_state["study_session"].grades == session_before.grades
+        assert at.session_state["llm_client"].call_count == calls_after_run
+        assert app.load_sessions(memory_path)[0]["score"] is None
+    finally:
+        app._cached_rate_limiter.clear()

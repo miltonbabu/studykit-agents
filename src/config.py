@@ -72,6 +72,16 @@ def _read_float(value: str, name: str, *, minimum: float, maximum: float) -> flo
     return number
 
 
+def _read_int(value: str, name: str, *, minimum: int, maximum: int) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a whole number.") from exc
+    if not minimum <= number <= maximum:
+        raise ConfigError(f"{name} must be between {minimum} and {maximum}.")
+    return number
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Runtime configuration. The API key is excluded from object representations."""
@@ -84,6 +94,9 @@ class Settings:
     fake_mode: bool = False
     demo_mode: bool = False
     max_llm_calls: int = 10
+    rate_limit_user_actions: int = 5
+    rate_limit_ip_actions: int = 20
+    rate_limit_window_seconds: int = 600
 
     def __post_init__(self) -> None:
         if not self.base_url.strip():
@@ -96,6 +109,12 @@ class Settings:
             raise ConfigError("LLM_TEMPERATURE must be between 0 and 2.")
         if self.max_llm_calls < 1:
             raise ConfigError("max_llm_calls must be at least 1.")
+        if self.rate_limit_user_actions < 1:
+            raise ConfigError("RATE_LIMIT_USER_ACTIONS must be at least 1.")
+        if self.rate_limit_ip_actions < 1:
+            raise ConfigError("RATE_LIMIT_IP_ACTIONS must be at least 1.")
+        if self.rate_limit_window_seconds < 1:
+            raise ConfigError("RATE_LIMIT_WINDOW_SECONDS must be at least 1.")
         if not self.fake_mode and not self.api_key.strip():
             raise ConfigError("LLM_API_KEY is required when fake mode is off.")
 
@@ -128,5 +147,23 @@ class Settings:
             ),
             fake_mode=fake_mode,
             demo_mode=demo_mode,
+            rate_limit_user_actions=_read_int(
+                source.get("RATE_LIMIT_USER_ACTIONS", "5"),
+                "RATE_LIMIT_USER_ACTIONS",
+                minimum=1,
+                maximum=1_000,
+            ),
+            rate_limit_ip_actions=_read_int(
+                source.get("RATE_LIMIT_IP_ACTIONS", "20"),
+                "RATE_LIMIT_IP_ACTIONS",
+                minimum=1,
+                maximum=10_000,
+            ),
+            rate_limit_window_seconds=_read_int(
+                source.get("RATE_LIMIT_WINDOW_SECONDS", "600"),
+                "RATE_LIMIT_WINDOW_SECONDS",
+                minimum=1,
+                maximum=86_400,
+            ),
         )
 

@@ -93,3 +93,31 @@ def test_demo_mode_reads_flag_and_defaults_off() -> None:
 def test_invalid_demo_mode_is_rejected() -> None:
     with pytest.raises(ConfigError, match="DEMO_MODE"):
         Settings.from_env({"LLM_FAKE_MODE": "true", "DEMO_MODE": "sometimes"})
+
+
+def test_rate_limit_settings_are_read_from_environment() -> None:
+    settings = Settings.from_env(
+        {
+            "LLM_FAKE_MODE": "true",
+            "RATE_LIMIT_USER_ACTIONS": "7",
+            "RATE_LIMIT_IP_ACTIONS": "40",
+            "RATE_LIMIT_WINDOW_SECONDS": "900",
+        }
+    )
+
+    assert settings.rate_limit_user_actions == 7
+    assert settings.rate_limit_ip_actions == 40
+    assert settings.rate_limit_window_seconds == 900
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("RATE_LIMIT_USER_ACTIONS", "0"),
+        ("RATE_LIMIT_IP_ACTIONS", "many"),
+        ("RATE_LIMIT_WINDOW_SECONDS", "86401"),
+    ],
+)
+def test_invalid_rate_limit_settings_are_rejected(name: str, value: str) -> None:
+    with pytest.raises(ConfigError, match=name):
+        Settings.from_env({"LLM_FAKE_MODE": "true", name: value})
