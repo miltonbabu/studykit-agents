@@ -1,0 +1,115 @@
+{
+  "generated_at": "2026-12-16T18:10:32+00:00",
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "topics": [
+    "self_attention",
+    "gradient_descent",
+    "bplus_tree_indexes",
+    "cpu_scheduling",
+    "tcp_reliability"
+  ],
+  "items_per_topic": 7,
+  "total_items_per_method": 35,
+  "reviewer": "AI coding assistant, source-grounded manual rubric review; not an independent human",
+  "methods": {
+    "multi_agent": {
+      "label": "Multi-agent (with reviewer loop)",
+      "total": 35,
+      "usable": 31,
+      "wrong_key": 0,
+      "unsupported": 0,
+      "ambiguous": 0,
+      "duplicate": 4,
+      "by_type": {
+        "mcq": {
+          "usable": 21,
+          "total": 25
+        },
+        "short_answer": {
+          "usable": 10,
+          "total": 10
+        }
+      },
+      "by_topic": {
+        "self_attention": {
+          "usable": 7,
+          "total": 7
+        },
+        "gradient_descent": {
+          "usable": 7,
+          "total": 7
+        },
+        "bplus_tree_indexes": {
+          "usable": 7,
+          "total": 7
+        },
+        "cpu_scheduling": {
+          "usable": 6,
+          "total": 7
+        },
+        "tcp_reliability": {
+          "usable": 4,
+          "total": 7
+        }
+      },
+      "usable_percent": 88.6,
+      "mean_runtime_seconds": 11.23,
+      "mean_tokens": {
+        "prompt": 6115.4,
+        "completion": 2485.2,
+        "total": 8600.6
+      },
+      "mean_llm_calls": 4.0
+    },
+    "baseline": {
+      "label": "Single-agent baseline",
+      "total": 35,
+      "usable": 35,
+      "wrong_key": 0,
+      "unsupported": 0,
+      "ambiguous": 0,
+      "duplicate": 0,
+      "by_type": {
+        "mcq": {
+          "usable": 25,
+          "total": 25
+        },
+        "short_answer": {
+          "usable": 10,
+          "total": 10
+        }
+      },
+      "by_topic": {
+        "self_attention": {
+          "usable": 7,
+          "total": 7
+        },
+        "gradient_descent": {
+          "usable": 7,
+          "total": 7
+        },
+        "bplus_tree_indexes": {
+          "usable": 7,
+          "total": 7
+        },
+        "cpu_scheduling": {
+          "usable": 7,
+          "total": 7
+        },
+        "tcp_reliability": {
+          "usable": 7,
+          "total": 7
+        }
+      },
+      "usable_percent": 100.0,
+      "mean_runtime_seconds": 3.69,
+      "mean_tokens": {
+        "prompt": 531.8,
+        "completion": 1043.2,
+        "total": 1575.0
+      },
+      "mean_llm_calls": 1.0
+    }
+  }
+}

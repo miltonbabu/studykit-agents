@@ -1,0 +1,44 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Python environments, caches, and build output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Editors and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Personal study history
+memory.json
+*.tmp
+
+# Planning documents and office files are not part of the app
+PLAN.md
+*.docx
+*.doc
+~$*
+
+# Generated evaluation working artifacts
+# The runner, topics, rubric, and summary reports are tracked.
+evaluation/raw/
+evaluation/pilot_raw/
+evaluation/blind_key.json
+evaluation/review_sheet.csv
+evaluation/*.log
+
